@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from mutagen.mp3 import MP3
 from mutagen.id3 import ID3, TCON, POPM, error
 
-from web_requests import DiscogsLookupError, WebRequests
+from web_requests import DiscogsAuthenticationError, DiscogsLookupError, WebRequests
 
 
 def _get_discogs_json(web, url, phase, *, params=None, retry_delay=None):
@@ -321,6 +321,8 @@ class DiscogsTagBatch:
             lookup = _lookup_tags(
                 audio, artist, title, self._lookup, self.force, self.process_genre, self.process_style,
             )
+        except DiscogsAuthenticationError:
+            raise
         except DiscogsLookupError as exc:
             reason = str(exc)
             return self.finish(error=reason) + [DiscogsTagOutcome(index, error=reason)]
@@ -335,11 +337,12 @@ class DiscogsTagBatch:
                 return []
             try:
                 self._check_references()
+            except DiscogsAuthenticationError:
+                # Le fichier courant sera repris, les candidats antérieurs restent en attente.
+                self.pending.pop()
+                raise
             except DiscogsLookupError as exc:
-                reason = str(exc)
-                if reason == self.web.discogs_error:
-                    return self.finish(error=reason)
-                self.blocked = reason
+                self.blocked = str(exc)
                 self.log(f"Contrôle Discogs interrompu. {self.blocked}. Recherche des genres et styles suspendue.")
             return self.finish(error=self.blocked)
 
@@ -480,6 +483,8 @@ def main():
             else:
                 print(f"Format de nom invalide pour : {files[index]} (Attendu: Artiste - Titre)")
         report_discogs(batch.finish())
+    except DiscogsAuthenticationError as exc:
+        print(f"\n{exc}")
     except KeyboardInterrupt:
         report_discogs(batch.finish(error="Traitement interrompu"))
         print("\nArrêt demandé par l'utilisateur.")

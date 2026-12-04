@@ -13,7 +13,10 @@ from PySide6.QtWidgets import (
 from batch_session import BatchOptions, BatchSession
 from resize_covers import process_file_cover
 from style import DiscogsTagBatch, parse_filename, process_file_rating
-from web_requests import WebRequests
+from web_requests import DiscogsAuthenticationError, WebRequests
+
+
+DISCOGS_AUTH_STATUS = "⚠ Authentification Discogs"
 
 
 def resource_path(relative_path):
@@ -44,6 +47,7 @@ class TaggerThread(QThread):
         saved_count, genre_count, cover_count, rating_count, not_found_count, discogs_interrupted_count = session.totals
         web = WebRequests(options.timeout, discogs_token=self.discogs_token, resumed=session.next_index > 0)
         auth_reported = False
+        auth_required = False
         discogs = None
         if options.process_genres or options.process_styles:
             discogs = DiscogsTagBatch(
@@ -66,13 +70,9 @@ class TaggerThread(QThread):
                 genre_count += int(outcome.updated)
                 if outcome.error:
                     discogs_interrupted_count += 1
-                    if outcome.error == web.discogs_error:
-                        status = "⚠ Authentification Discogs"
-                        report_discogs_auth()
-                    else:
-                        status = "⚠ Discogs à réessayer"
-                        name = os.path.basename(files[outcome.index][0])
-                        self.log.emit(f"  → {name} : {outcome.error}. Genre et style conservés.")
+                    status = "⚠ Discogs à réessayer"
+                    name = os.path.basename(files[outcome.index][0])
+                    self.log.emit(f"  → {name} : {outcome.error}. Genre et style conservés.")
                 elif outcome.missing:
                     not_found_count += 1
                     status = "⚠ Introuvable"
@@ -84,12 +84,41 @@ class TaggerThread(QThread):
                     status = "✓ Déjà renseigné"
                 self.update_status(outcome.index, genre=status)
 
+        def process_discogs(index):
+            nonlocal auth_required
+            self.update_status(index, genre="⌛ Recherche…")
+            try:
+                outcomes = discogs.process(index)
+                if outcomes:
+                    report_discogs(outcomes)
+                else:
+                    self.update_status(index, genre="⌛ En attente de validation")
+            except DiscogsAuthenticationError:
+                auth_required = True
+                self.update_status(index, genre=DISCOGS_AUTH_STATUS)
+                report_discogs_auth()
+            except Exception as exc:
+                report_discogs(discogs.finish(error=str(exc)))
+                self.update_status(index, genre="✕ Erreur")
+                self.log.emit(f"  → Erreur Discogs : {exc}")
+
         def finish_file(index):
             session.next_index = index + 1
             self.file_finished.emit(session.next_index)
 
+        if discogs:
+            for index in range(session.next_index):
+                if self.isInterruptionRequested():
+                    break
+                if session.statuses[index][0] != DISCOGS_AUTH_STATUS:
+                    continue
+                process_discogs(index)
+                if auth_required:
+                    break
+                discogs_interrupted_count -= 1
+
         for index in range(session.next_index, len(files)):
-            if self.isInterruptionRequested():
+            if self.isInterruptionRequested() or auth_required:
                 break
             file_path, artist, title = files[index]
             self.log.emit(f"Traitement : {os.path.basename(file_path)}")
@@ -111,17 +140,9 @@ class TaggerThread(QThread):
                 continue
 
             if discogs:
-                self.update_status(index, genre="⌛ Recherche…")
-                try:
-                    outcomes = discogs.process(index)
-                    if outcomes:
-                        report_discogs(outcomes)
-                    else:
-                        self.update_status(index, genre="⌛ En attente de validation")
-                except Exception as exc:
-                    report_discogs(discogs.finish(error=str(exc)))
-                    self.update_status(index, genre="✕ Erreur")
-                    self.log.emit(f"  → Erreur Discogs : {exc}")
+                process_discogs(index)
+                if auth_required:
+                    break
 
             if options.process_covers:
                 self.update_status(index, cover="⌛ Recherche…")

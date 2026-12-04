@@ -9,6 +9,10 @@ class DiscogsLookupError(Exception):
     """La réponse de Discogs ne permet pas de terminer la recherche."""
 
 
+class DiscogsAuthenticationError(DiscogsLookupError):
+    """Un jeton personnel est nécessaire pour poursuivre les recherches."""
+
+
 class WebRequests:
     """Espace les requêtes vers un même service pendant un traitement."""
 
@@ -40,7 +44,7 @@ class WebRequests:
         if not self.discogs_token:
             self.discogs_error = "Discogs exige un jeton personnel. Renseignez « Jeton Discogs » (ou DISCOGS_TOKEN)."
         if self.discogs_error:
-            raise DiscogsLookupError(self.discogs_error)
+            raise DiscogsAuthenticationError(self.discogs_error)
         headers = {
             "User-Agent": "Tagger/1.0",
             "Authorization": f"Discogs token={self.discogs_token}",
@@ -53,5 +57,5 @@ class WebRequests:
             response = self.get(url, params=params, headers=headers, timeout=10, allow_redirects=False)
         if response.status_code == 401:
             self.discogs_error = "Discogs a refusé le jeton (HTTP 401). Vérifiez « Jeton Discogs » (ou DISCOGS_TOKEN)."
-            raise DiscogsLookupError(self.discogs_error)
+            raise DiscogsAuthenticationError(self.discogs_error)
         return response

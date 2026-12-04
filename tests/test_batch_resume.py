@@ -3,13 +3,14 @@ import tempfile
 import threading
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
-from mutagen.id3 import ID3
+from mutagen.id3 import ID3, TCON
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 
-from gui import MainWindow
+from batch_session import BatchOptions, BatchSession
+from gui import DISCOGS_AUTH_STATUS, MainWindow
 from style import process_file_rating
 
 
@@ -140,6 +141,68 @@ class BatchResumeTest(unittest.TestCase):
             self.assertFalse(session_path.exists())
             self.assertIsNone(restored.session)
             restored.close()
+
+    def test_discogs_401_pauses_before_advancing(self):
+        with tempfile.TemporaryDirectory() as directory:
+            state = Path(directory) / "session.json"
+            tracks = [Path(directory) / f"Artiste - Piste {index}.mp3" for index in range(2)]
+            for path in tracks:
+                ID3().save(path)
+            window = MainWindow(state)
+            window.discogs_token = "jeton-refuse-test"
+            window.add_files([str(path) for path in tracks])
+            window.cover_check.setChecked(False)
+            window.rating_check.setChecked(False)
+            with patch("web_requests.requests.get", return_value=Mock(status_code=401)) as get:
+                window.start_btn.click()
+                self.wait_until(lambda: window.thread is None)
+                get.assert_called_once()
+            saved = BatchSession.load(state)
+            self.assertEqual(saved.next_index, 0)
+            self.assertEqual(saved.statuses[0][0], DISCOGS_AUTH_STATUS)
+            self.assertEqual(saved.statuses[1][0], "En attente")
+            self.assertIn("Discogs a refusé le jeton", window.log_console.toPlainText())
+            self.assertTrue(window.discogs_token_btn.isEnabled())
+            self.assertTrue(window.pause_btn.isEnabled())
+            window.close()
+
+    def test_resuming_retries_old_auth_rows_before_the_remaining_files(self):
+        with tempfile.TemporaryDirectory() as directory:
+            state = Path(directory) / "session.json"
+            files = []
+            for title in ("Terminé", "Authentification", "Suivant"):
+                path = Path(directory) / f"Artiste - {title}.mp3"
+                tags = ID3()
+                tags.add(TCON(text=["Pop"]))
+                tags.save(path)
+                files.append((str(path), "Artiste", title))
+            options = BatchOptions(1, False, False, True, False, False, False)
+            session = BatchSession.create(files, options)
+            session.next_index = 2
+            session.statuses[0][0] = "✓ Déjà renseigné"
+            session.statuses[1][0] = DISCOGS_AUTH_STATUS
+            session.totals = (0, 0, 0, 0, 0, 1)
+            session.save(state)
+
+            window = MainWindow(state)
+            window.discogs_token = ""
+            with patch("web_requests.requests.get") as get:
+                window.pause_btn.click()
+                self.wait_until(lambda: window.thread is None)
+                get.assert_not_called()
+            self.assertEqual(window.session.next_index, 2)
+            self.assertEqual(window.session.statuses[1][0], DISCOGS_AUTH_STATUS)
+
+            window.discogs_token = "jeton-de-test"
+            with patch("style.get_discogs_genre_and_style", return_value=("Pop", "Punk")) as lookup:
+                window.pause_btn.click()
+                self.wait_until(lambda: window.thread is None)
+            self.assertEqual([call.args[1] for call in lookup.call_args_list], ["Authentification", "Suivant"])
+            self.assertFalse(state.exists())
+            self.assertEqual(str(ID3(files[0][0])["TCON"]), "Pop")
+            self.assertEqual([str(ID3(path)["TCON"]) for path, _, _ in files[1:]], ["Pop (Punk)"] * 2)
+            self.assertNotIn("Discogs à réessayer", window.log_console.toPlainText())
+            window.close()
 
 
 if __name__ == "__main__":
