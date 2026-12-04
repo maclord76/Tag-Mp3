@@ -564,7 +564,7 @@ if __name__ == "__main__":
         sys.exit(1)
     session_lock = QLockFile(str(session_dir / "session.lock"))
     session_lock.setStaleLockTime(0)
-    if not session_lock.tryLock():
+    if not session_lock.tryLock(0):
         QMessageBox.information(None, "Tagger", "Tagger est déjà ouvert ou le dossier des sessions est inaccessible.")
         sys.exit(1)
     window = MainWindow(session_dir / "session.json")
