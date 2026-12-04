@@ -1,0 +1,59 @@
+## Command Lines for Project Scripts
+
+### 1. gui.py
+```
+# Run the GUI application (default)
+python gui.py
+
+# Optional arguments (if any are implemented in the script):
+#   --debug          Enable debug mode with verbose logging
+#   --config <path>  Specify a custom configuration file
+#   --theme <name>   Choose UI theme (e.g., dark, light)
+```
+
+### 2. style.py
+```
+# Basic execution (requires the `requests` library)
+python style.py
+
+# Force genre tagging (overwrites existing tags)
+python style.py -F
+
+# Help message (shows all available options)
+python style.py -h
+```
+
+### 3. Additional utilities (if present)
+```
+# Example placeholder for other scripts – replace with actual script name
+python other_script.py [options]
+```
+
+---
+
+## How to use arguments
+
+Arguments are passed to a Python script after the script name. They can be:
+- **Positional arguments** – required values that appear in a specific order.
+- **Optional flags** – start with a single dash (`-f`) or double dash (`--flag`). Flags usually toggle a feature (e.g., `-F` to force overwriting) or accept a value (e.g., `--config config.yaml`).
+- **Combined short flags** – multiple single‑letter flags can be grouped (e.g., `-dv` equals `-d -v`).
+
+When a script defines a `-h` or `--help` option, running the script with that flag prints a helpful usage summary describing each argument.
+
+---
+
+## Installing required dependencies
+
+The `style.py` script imports the **requests** library, which is not part of the Python standard library. Install it with:
+```
+pip install requests
+```
+If you use a virtual environment, activate it first:
+```
+# Windows PowerShell example
+python -m venv .venv
+.\.venv\Scripts\Activate.ps1
+pip install requests
+```
+
+After installing, re‑run `python style.py`.

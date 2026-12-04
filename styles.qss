@@ -1,0 +1,240 @@
+/* Tagger - feuille de styles */
+
+QWidget {
+    background-color: #0f111a;
+    color: #e0e0e0;
+    font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;
+    font-size: 14px;
+}
+
+QMainWindow {
+    border-radius: 10px;
+}
+
+/* Header Section */
+#headerLabel {
+    font-size: 24px;
+    font-weight: bold;
+    color: #ffffff;
+    padding: 10px;
+    background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #1a1c2c, stop:1 #0f111a);
+    border-bottom: 2px solid #3d5afe;
+}
+
+#subtitleLabel {
+    color: #888888;
+    font-size: 13px;
+    margin-bottom: 10px;
+}
+
+/* Drag & Drop Area */
+#dropArea {
+    background-color: rgba(26, 28, 44, 0.5);
+    border: 2px dashed #3d5afe;
+    border-radius: 15px;
+    margin: 4px 0;
+    min-height: 82px;
+}
+
+#dropArea[hover="true"] {
+    background-color: rgba(61, 90, 254, 0.1);
+    border: 2px solid #3d5afe;
+}
+
+#dropArea QLabel {
+    background: transparent;
+    color: #3d5afe;
+    font-size: 16px;
+    font-weight: 500;
+}
+
+/* File Table */
+QTableWidget {
+    background-color: #161925;
+    border: 1px solid #2a2d3e;
+    border-radius: 8px;
+    gridline-color: #2a2d3e;
+    selection-background-color: #3d5afe;
+    selection-color: white;
+}
+
+QTableWidget::item {
+    padding: 8px;
+}
+
+QTableWidget::item:alternate {
+    background-color: #121520;
+}
+
+QHeaderView::section {
+    background-color: #1a1c2c;
+    color: #888888;
+    padding: 8px;
+    border: none;
+    font-weight: bold;
+    text-transform: uppercase;
+    font-size: 11px;
+}
+
+/* Scrollbars */
+QScrollBar:vertical {
+    background: #0f111a;
+    width: 10px;
+    margin: 0px;
+}
+
+QScrollBar::handle:vertical {
+    background: #2a2d3e;
+    min-height: 20px;
+    border-radius: 5px;
+}
+
+QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {
+    height: 0px;
+}
+
+/* Side Panel & Controls */
+#sidePanel {
+    background-color: #161925;
+    border-left: 1px solid #2a2d3e;
+    min-width: 250px;
+}
+
+QGroupBox {
+    border: 1px solid #2a2d3e;
+    border-radius: 8px;
+    margin-top: 15px;
+    font-weight: bold;
+    color: #3d5afe;
+}
+
+QGroupBox::title {
+    subcontrol-origin: margin;
+    left: 10px;
+    padding: 0 5px;
+}
+
+/* Buttons */
+QPushButton {
+    background-color: #3d5afe;
+    color: white;
+    border: none;
+    padding: 12px 24px;
+    border-radius: 6px;
+    font-weight: bold;
+    font-size: 14px;
+}
+
+QPushButton:hover {
+    background-color: #536dfe;
+}
+
+QPushButton:pressed {
+    background-color: #304ffe;
+}
+
+QPushButton:disabled,
+QPushButton#startBtn:disabled {
+    background-color: #373947;
+    color: #a0a0a0;
+}
+
+QPushButton#clearBtn {
+    background-color: transparent;
+    border: 1px solid #f44336;
+    color: #f44336;
+}
+
+QPushButton#clearBtn:disabled {
+    border-color: #555555;
+    color: #a0a0a0;
+}
+
+QPushButton#stopBtn {
+    background-color: #f44336;
+    color: white;
+}
+
+QPushButton#stopBtn:hover {
+    background-color: #d32f2f;
+}
+
+QPushButton#stopBtn:disabled {
+    background-color: #555555;
+    color: #888888;
+}
+
+QPushButton#clearBtn:hover {
+    background-color: rgba(244, 67, 54, 0.1);
+}
+
+QPushButton#startBtn {
+    background-color: #00a884;
+}
+
+QPushButton#startBtn:hover {
+    background-color: #12bf9a;
+}
+
+/* Inputs & Sliders */
+QSlider::groove:horizontal {
+    border: 1px solid #2a2d3e;
+    height: 6px;
+    background: #1a1c2c;
+    margin: 2px 0;
+    border-radius: 3px;
+}
+
+QSlider::handle:horizontal {
+    background: #3d5afe;
+    border: 1px solid #3d5afe;
+    width: 18px;
+    height: 18px;
+    margin: -7px 0;
+    border-radius: 9px;
+}
+
+QCheckBox {
+    spacing: 8px;
+}
+
+QCheckBox::indicator {
+    width: 18px;
+    height: 18px;
+    background-color: #1a1c2c;
+    border: 1px solid #2a2d3e;
+    border-radius: 4px;
+}
+
+QCheckBox::indicator:checked {
+    background-color: #3d5afe;
+    image: url(none); /* You can add a check icon here if you have one */
+}
+
+#countLabel {
+    color: #aeb9d8;
+    font-weight: 600;
+}
+
+QProgressBar {
+    border: 1px solid #2a2d3e;
+    border-radius: 5px;
+    text-align: center;
+    background: #161925;
+}
+
+QProgressBar::chunk {
+    background-color: #00a884;
+    border-radius: 4px;
+}
+
+/* Log Console */
+#logConsole {
+    background-color: #05060a;
+    border: 1px solid #2a2d3e;
+    border-radius: 8px;
+    font-family: 'Consolas', 'Courier New', monospace;
+    font-size: 12px;
+    color: #a0a0a0;
+    padding: 8px;
+}

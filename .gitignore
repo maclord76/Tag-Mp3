@@ -1,0 +1,8 @@
+/.agents/
+/.venv/
+/.vscode/
+/build/
+/dist/
+/manquants.txt
+__pycache__/
+*.mp3
