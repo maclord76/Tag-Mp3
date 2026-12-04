@@ -12,6 +12,7 @@ from PySide6.QtWidgets import (
 )
 
 from batch_session import BatchOptions, BatchSession
+from discogs_credentials import load_discogs_token, save_discogs_token
 from resize_covers import process_file_cover
 from style import DiscogsTagBatch, parse_filename, process_file_rating
 from web_requests import DiscogsAuthenticationError, DiscogsLookupError, WebRequests, verify_discogs_token
@@ -25,6 +26,7 @@ class DiscogsTokenCheck(QThread):
         super().__init__()
         self.token = token
         self.message = ""
+        self.valid = False
 
     def run(self):
         try:
@@ -32,6 +34,7 @@ class DiscogsTokenCheck(QThread):
         except DiscogsLookupError as exc:
             self.message = str(exc)
         else:
+            self.valid = True
             self.message = "Jeton Discogs validé par une recherche de test."
 
 
@@ -260,6 +263,10 @@ class MainWindow(QMainWindow):
         self.init_ui()
         self.load_stylesheet()
         self.restore_session()
+        try:
+            self.discogs_token = load_discogs_token() or self.discogs_token
+        except (OSError, UnicodeError):
+            self.log_console.append("Impossible de lire le jeton enregistré dans le Gestionnaire d’identifiants Windows.")
 
     def load_stylesheet(self):
         try:
@@ -446,22 +453,38 @@ class MainWindow(QMainWindow):
 
     def configure_discogs_token(self):
         token, accepted = QInputDialog.getText(
-            self, "Jeton Discogs", "Jeton personnel Discogs pour cette ouverture de Tagger",
+            self, "Jeton Discogs", "Jeton personnel Discogs. Windows le mémorise après validation.",
             QLineEdit.Password, self.discogs_token,
         )
-        if accepted:
-            self.discogs_token = token.strip()
-            if self.discogs_token:
-                self.token_check = DiscogsTokenCheck(self.discogs_token)
-                self.token_check.finished.connect(self.discogs_token_checked)
-                self.log_console.append("Vérification du jeton par une recherche Discogs…")
-                self.refresh_controls()
-                self.token_check.start()
+        if not accepted:
+            return
+        token = token.strip()
+        if not token:
+            try:
+                save_discogs_token("")
+            except OSError:
+                self.log_console.append("Impossible d’effacer le jeton enregistré dans Windows.")
+                return
+            self.discogs_token = ""
+            self.log_console.append("Jeton Discogs effacé.")
+            return
+        self.token_check = DiscogsTokenCheck(token)
+        self.token_check.finished.connect(self.discogs_token_checked)
+        self.log_console.append("Vérification du jeton par une recherche Discogs…")
+        self.refresh_controls()
+        self.token_check.start()
 
     def discogs_token_checked(self):
         check = self.token_check
         self.token_check = None
         self.log_console.append(check.message)
+        if check.valid:
+            self.discogs_token = check.token
+            try:
+                if save_discogs_token(check.token):
+                    self.log_console.append("Jeton mémorisé par Windows pour les prochains démarrages.")
+            except OSError:
+                self.log_console.append("Windows n’a pas pu mémoriser le jeton. Il reste disponible pour cette ouverture.")
         check.deleteLater()
         self.refresh_controls()
         if self.close_after_processing:

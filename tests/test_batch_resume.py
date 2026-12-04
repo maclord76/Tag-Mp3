@@ -22,6 +22,14 @@ class BatchResumeTest(unittest.TestCase):
         os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
         cls.app = QApplication.instance() or QApplication([])
 
+    def setUp(self):
+        load_token = patch("gui.load_discogs_token", return_value="")
+        save_token = patch("gui.save_discogs_token", return_value=True)
+        self.load_token = load_token.start()
+        self.save_token = save_token.start()
+        self.addCleanup(save_token.stop)
+        self.addCleanup(load_token.stop)
+
     def wait_until(self, predicate):
         for _ in range(500):
             if predicate():
@@ -226,10 +234,27 @@ class BatchResumeTest(unittest.TestCase):
                 self.wait_until(lambda: window.token_check is None)
             get.assert_called_once()
             self.assertIn("Jeton Discogs validé", window.log_console.toPlainText())
+            self.save_token.assert_called_once_with("jeton-de-test")
             self.assertTrue(window.pause_btn.isEnabled())
             self.assertEqual(window.session.next_index, 0)
             self.assertNotIn("TCON", ID3(path))
             self.assertNotIn("jeton-de-test", state.read_text(encoding="utf-8"))
+            window.close()
+            self.load_token.return_value = "jeton-de-test"
+            restored = MainWindow(state)
+            self.assertEqual(restored.discogs_token, "jeton-de-test")
+            restored.close()
+
+    def test_refused_token_does_not_replace_the_saved_token(self):
+        with tempfile.TemporaryDirectory() as directory:
+            self.load_token.return_value = "ancien-jeton-de-test"
+            window = MainWindow(Path(directory) / "session.json")
+            with patch("gui.QInputDialog.getText", return_value=("jeton-refuse-test", True)), \
+                    patch("web_requests.requests.get", return_value=Mock(status_code=401)):
+                window.discogs_token_btn.click()
+                self.wait_until(lambda: window.token_check is None)
+            self.save_token.assert_not_called()
+            self.assertEqual(window.discogs_token, "ancien-jeton-de-test")
             window.close()
 
     def test_timeout_can_be_changed_while_paused_and_is_used_after_reopening(self):
