@@ -65,11 +65,30 @@ class GenreStyleTest(unittest.TestCase):
             self.assertEqual(batch.process(0)[0].error, "HTTP 429")
         self.assertEqual(Path(track[0]).read_bytes(), before)
 
-    def test_missing_style_still_requires_a_reference_with_a_known_genre(self):
-        tracks = [self.track(str(index), genre="Pop") for index in range(3)]
+    def test_missing_style_writes_only_the_genre(self):
+        for index, result in enumerate((None, "***")):
+            track = self.track(str(index))
+            with patch("style.get_discogs_genre_and_style", return_value=("Pop", result)):
+                outcome, = DiscogsTagBatch([track], 0, False).process(0)
+            self.assertTrue(outcome.saved)
+            self.assert_genre(track, "Pop")
+
+    def test_old_style_placeholders_are_removed_without_lookup(self):
+        tracks = [
+            self.track("Ancien genre", genre="Pop (***)"),
+            self.track("Ancien Grouper", genre="Pop", grouper="***"),
+        ]
+        with patch("style.get_discogs_genre_and_style") as lookup:
+            for track in tracks:
+                process_file_tags(*track, 0)
+                self.assert_genre(track, "Pop")
+        lookup.assert_not_called()
+
+    def test_missing_style_requires_a_reference_before_overwriting_known_styles(self):
+        tracks = [self.track(str(index), genre="Pop (Punk)") for index in range(3)]
         tracks.append(self.track("Référence ignorée", genre="***", grouper="Punk"))
         tracks.append(self.track("Référence", genre="Pop (Punk)"))
-        batch = DiscogsTagBatch(tracks, 0, False, process_genre=False, log=lambda _: None)
+        batch = DiscogsTagBatch(tracks, 0, True, process_genre=False, log=lambda _: None)
         with patch("style.get_discogs_genre_and_style", side_effect=[
             ("Pop", None), ("Pop", None), ("Pop", None), ("Pop", "Punk"),
         ]) as lookup:
@@ -79,7 +98,19 @@ class GenreStyleTest(unittest.TestCase):
         self.assertEqual([outcome.index for outcome in outcomes if outcome.missing and outcome.saved], [0, 1, 2])
         self.assertEqual(lookup.call_args.args[1], "Référence")
         for track in tracks[:3]:
-            self.assert_genre(track, "Pop (***)")
+            self.assert_genre(track, "Pop")
+
+    def test_resumes_an_old_pending_placeholder_without_writing_it(self):
+        track = self.track("Style absent", genre="Pop")
+        batch = DiscogsTagBatch([track], 0, False)
+        batch.restore_state({
+            "pending": [(0, False, True, (None, None), [1])],
+            "references": [],
+            "blocked": "",
+        })
+        self.assertEqual(batch.pause_state()["pending"][0][-1], [])
+        self.assertEqual([outcome.index for outcome in batch.finish()], [0])
+        self.assert_genre(track, "Pop")
 
     def test_resumes_old_pending_markers_without_appending_style_to_unknown_genre(self):
         tracks = [self.track("Genre absent"), self.track("Genre marqueur", genre="***", grouper="Punk")]

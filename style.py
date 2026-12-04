@@ -204,12 +204,12 @@ def _lookup_tags(audio, artist, title, lookup, force, process_genre, process_sty
     target_genre = new_genre if update_genre else existing_genre
     update_style = update_style and _known(target_genre)
     values = new_genre, new_style if update_style else None
-    marker_fields = frozenset(
-        field for field, (enabled, existing, value) in enumerate(zip(
-            (update_genre, update_style), (existing_genre, existing_style), values,
-        )) if enabled and existing != "***" and not _known(value)
-    )
-    return _TagLookup(update_genre, update_style, values, marker_fields)
+    marker_fields = set()
+    if update_genre and existing_genre != "***" and not _known(new_genre):
+        marker_fields.add(0)
+    if update_style and _known(existing_style) and not _known(new_style):
+        marker_fields.add(1)
+    return _TagLookup(update_genre, update_style, values, frozenset(marker_fields))
 
 
 def _save_tag_lookup(file_path, audio, lookup, *, process_genre, process_style, force):
@@ -219,7 +219,7 @@ def _save_tag_lookup(file_path, audio, lookup, *, process_genre, process_style, 
     new_genre, new_style = lookup.values
     genre = (new_genre or "***") if update_genre else existing_genre
     update_style = lookup.update_style and _known(genre) and (force or not existing_style)
-    style = (new_style or "***") if update_style else existing_style
+    style = new_style if update_style else existing_style
     search_failed = (update_genre and not _known(new_genre)) or (update_style and not _known(new_style))
     genre_updated = update_genre and _known(genre) and genre.casefold() != existing_genre.casefold()
 
@@ -229,7 +229,7 @@ def _save_tag_lookup(file_path, audio, lookup, *, process_genre, process_style, 
         modified = True
 
     if process_genre or process_style:
-        formatted_genre = f"{genre} ({style})" if _known(genre) and style else genre
+        formatted_genre = f"{genre} ({style})" if _known(genre) and _known(style) else genre
         if formatted_genre and formatted_genre.casefold() != str(audio.get("TCON", "")).strip().casefold():
             audio.add(TCON(encoding=3, text=[formatted_genre]))
             print(f"Genre enregistré : {formatted_genre}")
@@ -273,7 +273,7 @@ class DiscogsTagOutcome:
 
 
 class DiscogsTagBatch:
-    """Vérifie une série de trois écritures de *** avant de les enregistrer."""
+    """Vérifie trois absences avant d'écrire des genres *** ou d'effacer des styles."""
 
     def __init__(self, files, delay, force, process_genre=True, process_style=True, log=print):
         self.files = files
@@ -302,14 +302,14 @@ class DiscogsTagBatch:
         for index, update_genre, update_style, values, fields in state["pending"]:
             marker_fields = frozenset(fields)
             if 1 in marker_fields:
-                # Les anciennes sessions pouvaient prévoir un marqueur de style sans genre.
-                if update_genre:
-                    genre = values[0]
-                else:
-                    audio = _read_tag_audio(self.files[index][0])
-                    genre = _genre_and_style(audio)[0] if audio is not None else ""
+                audio = _read_tag_audio(self.files[index][0])
+                existing_genre, existing_style = (
+                    _genre_and_style(audio, include_grouper=self.process_style) if audio is not None else ("", "")
+                )
+                genre = values[0] if update_genre else existing_genre
                 if not _known(genre):
                     update_style = False
+                if not update_style or not _known(existing_style):
                     marker_fields -= {1}
             self.pending.append((index, _TagLookup(update_genre, update_style, tuple(values), marker_fields)))
         self.references = {
@@ -384,14 +384,14 @@ class DiscogsTagBatch:
         for field, (artist, title, value) in references.items():
             queries.setdefault((artist, title), {})[field] = value
         for (artist, title), expected in queries.items():
-            self.log(f"Contrôle Discogs après trois résultats *** avec {artist} - {title}.")
+            self.log(f"Contrôle Discogs après trois résultats manquants avec {artist} - {title}.")
             values = self._lookup(artist, title)
             for field, value in expected.items():
                 if (values[field] or "").strip().casefold() != value.strip().casefold():
                     label = ("genre", "style")[field]
                     raise DiscogsLookupError(f"{artist} - {title} : {label} de référence non retrouvé")
                 self.references[field] = (artist, title, value)
-        self.log("Contrôle Discogs réussi. Écriture des résultats *** en attente.")
+        self.log("Contrôle Discogs réussi. Enregistrement des résultats en attente.")
 
     def _save(self, index, audio, lookup):
         file_path = self.files[index][0]
