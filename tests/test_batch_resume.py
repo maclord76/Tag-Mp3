@@ -6,12 +6,14 @@ from pathlib import Path
 from unittest.mock import Mock, patch
 
 from mutagen.id3 import ID3, TCON
+from PySide6.QtCore import Qt
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 
 from batch_session import BatchOptions, BatchSession
 from gui import DISCOGS_AUTH_STATUS, MainWindow
 from style import process_file_rating
+from web_requests import WebRequests
 
 
 class BatchResumeTest(unittest.TestCase):
@@ -229,6 +231,35 @@ class BatchResumeTest(unittest.TestCase):
             self.assertNotIn("TCON", ID3(path))
             self.assertNotIn("jeton-de-test", state.read_text(encoding="utf-8"))
             window.close()
+
+    def test_timeout_can_be_changed_while_paused_and_is_used_after_reopening(self):
+        with tempfile.TemporaryDirectory() as directory:
+            state = Path(directory) / "session.json"
+            path = Path(directory) / "Artiste - Piste {1}.mp3"
+            ID3().save(path)
+            session = BatchSession.create(
+                [(str(path), "Artiste", "Piste")],
+                BatchOptions(7, False, False, False, False, True, False),
+            )
+            session.save(state)
+
+            window = MainWindow(state)
+            self.assertTrue(window.timeout_slider.isEnabled())
+            self.assertFalse(window.rating_check.isEnabled())
+            QTest.keyClick(window.timeout_slider, Qt.Key_Left)
+            self.assertEqual(window.timeout_label.text(), "6 s")
+            self.assertTrue(window.close())
+            self.assertEqual(BatchSession.load(state).options.timeout, 6)
+
+            restored = MainWindow(state)
+            self.assertEqual(restored.timeout_slider.value(), 6)
+            with patch("gui.WebRequests", wraps=WebRequests) as web:
+                restored.pause_btn.click()
+                self.assertFalse(restored.timeout_slider.isEnabled())
+                self.wait_until(lambda: restored.thread is None)
+            self.assertEqual(web.call_args.args[0], 6)
+            self.assertTrue(ID3(path).getall("POPM"))
+            restored.close()
 
 
 if __name__ == "__main__":

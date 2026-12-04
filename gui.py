@@ -1,5 +1,6 @@
 import os
 import sys
+from dataclasses import replace
 from pathlib import Path
 
 from PySide6.QtCore import QLockFile, QStandardPaths, Qt, QThread, Signal
@@ -281,8 +282,8 @@ class MainWindow(QMainWindow):
         subtitle.setObjectName("subtitleLabel")
         layout.addWidget(subtitle)
 
-        self.options_group = QGroupBox("OPÉRATIONS À EFFECTUER")
-        options_layout = QGridLayout(self.options_group)
+        options_group = QGroupBox("OPÉRATIONS À EFFECTUER")
+        options_layout = QGridLayout(options_group)
         self.genre_check = QCheckBox("Renseigner le genre via Discogs")
         self.genre_check.setChecked(True)
         self.style_check = QCheckBox("Ajouter le style au genre (ex. Pop (Punk))")
@@ -294,6 +295,10 @@ class MainWindow(QMainWindow):
         self.rating_check.setChecked(True)
         self.force_tags_check = QCheckBox("Actualiser le genre et/ou le style déjà renseignés")
         self.replace_cover_check = QCheckBox("Remplacer une pochette déjà intégrée")
+        self.task_checkboxes = (
+            self.genre_check, self.style_check, self.cover_check, self.rating_check,
+            self.force_tags_check, self.replace_cover_check,
+        )
         options_layout.addWidget(self.genre_check, 0, 0)
         options_layout.addWidget(self.cover_check, 0, 1)
         options_layout.addWidget(self.style_check, 1, 0)
@@ -302,13 +307,14 @@ class MainWindow(QMainWindow):
         options_layout.addWidget(self.rating_check, 2, 1)
         options_layout.addWidget(QLabel("Délai par site :"), 0, 2)
         self.timeout_slider = QSlider(Qt.Horizontal)
+        self.timeout_slider.setAccessibleName("Délai par site")
         self.timeout_slider.setRange(1, 30)
         self.timeout_slider.setValue(2)
         self.timeout_label = QLabel("2 s")
-        self.timeout_slider.valueChanged.connect(lambda value: self.timeout_label.setText(f"{value} s"))
+        self.timeout_slider.valueChanged.connect(self.update_timeout)
         options_layout.addWidget(self.timeout_slider, 0, 3)
         options_layout.addWidget(self.timeout_label, 0, 4)
-        layout.addWidget(self.options_group)
+        layout.addWidget(options_group)
 
         sources = QHBoxLayout()
         self.add_files_btn = QPushButton("AJOUTER DES FICHIERS")
@@ -433,6 +439,11 @@ class MainWindow(QMainWindow):
             for row, path in enumerate(self.files_to_process)
         ]
 
+    def update_timeout(self, value):
+        self.timeout_label.setText(f"{value} s")
+        if self.session is not None and self.thread is None:
+            self.session.options = replace(self.session.options, timeout=value)
+
     def configure_discogs_token(self):
         token, accepted = QInputDialog.getText(
             self, "Jeton Discogs", "Jeton personnel Discogs pour cette ouverture de Tagger",
@@ -523,9 +534,10 @@ class MainWindow(QMainWindow):
         checking_token = self.token_check is not None
         waiting = self.requested_action is not None
         can_resume = not editable and self.session.next_index < len(self.session.files)
-        for widget in (self.start_btn, self.clear_btn, self.add_files_btn, self.add_folder_btn, self.options_group):
+        for widget in (self.clear_btn, self.add_files_btn, self.add_folder_btn, *self.task_checkboxes):
             widget.setEnabled(editable)
         self.start_btn.setEnabled(editable and not checking_token)
+        self.timeout_slider.setEnabled(not running)
         self.discogs_token_btn.setEnabled(not running and not checking_token)
         self.drop_area.setAcceptDrops(editable)
         self.table.setEditTriggers(self.table_edit_triggers if editable else QTableWidget.NoEditTriggers)
