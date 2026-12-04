@@ -286,6 +286,40 @@ class BatchResumeTest(unittest.TestCase):
             self.assertTrue(ID3(path).getall("POPM"))
             restored.close()
 
+    def test_table_scrolls_to_an_older_discogs_retry_without_moving_the_progress(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            state = root / "session.json"
+            files = [(str(root / f"Piste {index}.mp3"), "Artiste", f"Piste {index}") for index in range(80)]
+            retry_row = 24
+            ID3().save(files[retry_row][0])
+            session = BatchSession.create(
+                files, BatchOptions(1, False, True, True, False, False, False),
+            )
+            session.next_index = 64
+            session.statuses[retry_row][0] = DISCOGS_AUTH_STATUS
+            session.save(state)
+
+            window = MainWindow(state)
+            window.discogs_token = ""
+            window.show()
+            table = window.table
+
+            def retry_in_view():
+                return 0 <= table.rowViewportPosition(retry_row) < table.viewport().height()
+
+            try:
+                self.wait_until(retry_in_view)
+                self.assertEqual(window.progress_bar.value(), 64)
+                table.verticalScrollBar().setValue(0)
+                self.assertFalse(retry_in_view())
+                window.pause_btn.click()
+                self.wait_until(lambda: window.thread is None)
+                self.assertTrue(retry_in_view())
+                self.assertEqual(window.progress_bar.value(), 64)
+            finally:
+                window.close()
+
 
 if __name__ == "__main__":
     unittest.main()

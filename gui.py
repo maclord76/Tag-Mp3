@@ -3,7 +3,7 @@ import sys
 from dataclasses import replace
 from pathlib import Path
 
-from PySide6.QtCore import QLockFile, QStandardPaths, Qt, QThread, Signal
+from PySide6.QtCore import QLockFile, QStandardPaths, QTimer, Qt, QThread, Signal
 from PySide6.QtGui import QDragEnterEvent, QDropEvent
 from PySide6.QtWidgets import (
     QApplication, QFileDialog, QGridLayout, QGroupBox, QHBoxLayout, QHeaderView,
@@ -19,6 +19,13 @@ from web_requests import DiscogsAuthenticationError, DiscogsLookupError, WebRequ
 
 
 DISCOGS_AUTH_STATUS = "⚠ Authentification Discogs"
+
+
+def discogs_retry_rows(session):
+    return (
+        index for index in range(session.next_index)
+        if session.statuses[index][0] == DISCOGS_AUTH_STATUS
+    )
 
 
 class DiscogsTokenCheck(QThread):
@@ -45,6 +52,7 @@ def resource_path(relative_path):
 
 class TaggerThread(QThread):
     progress = Signal(int, str, str, str)
+    file_started = Signal(int)
     file_finished = Signal(int)
     log = Signal(str)
 
@@ -126,13 +134,11 @@ class TaggerThread(QThread):
             self.file_finished.emit(session.next_index)
 
         if discogs:
-            retries = [
-                index for index in range(session.next_index)
-                if session.statuses[index][0] == DISCOGS_AUTH_STATUS
-            ]
+            retries = list(discogs_retry_rows(session))
             for position, index in enumerate(retries, start=1):
                 if self.isInterruptionRequested():
                     break
+                self.file_started.emit(index)
                 name = os.path.basename(files[index][0])
                 self.log.emit(f"Reprise Discogs {position}/{len(retries)} : {name}")
                 process_discogs(index)
@@ -143,6 +149,7 @@ class TaggerThread(QThread):
         for index in range(session.next_index, len(files)):
             if self.isInterruptionRequested() or auth_required:
                 break
+            self.file_started.emit(index)
             file_path, artist, title = files[index]
             self.log.emit(f"Traitement : {os.path.basename(file_path)}")
             if not os.path.isfile(file_path):
@@ -259,6 +266,7 @@ class MainWindow(QMainWindow):
         self.thread = None
         self.requested_action = None
         self.close_after_processing = False
+        self.initial_scroll_row = None
         self.files_to_process = []
         self.init_ui()
         self.load_stylesheet()
@@ -523,6 +531,7 @@ class MainWindow(QMainWindow):
     def run_session(self):
         self.thread = TaggerThread(self.session, self.discogs_token)
         self.thread.progress.connect(self.update_row_status)
+        self.thread.file_started.connect(self.show_file)
         self.thread.file_finished.connect(self.update_file_progress)
         self.thread.log.connect(self.log_console.append)
         self.thread.finished.connect(self.processing_finished)
@@ -593,6 +602,7 @@ class MainWindow(QMainWindow):
         self.progress_bar.setRange(0, len(self.session.files))
         self.progress_bar.show()
         self.update_file_progress(self.session.next_index)
+        self.initial_scroll_row = next(discogs_retry_rows(self.session), self.session.next_index)
         self.log_console.append("Session en pause restaurée. Cliquez sur REPRENDRE pour continuer.")
         self.refresh_controls()
 
@@ -611,13 +621,22 @@ class MainWindow(QMainWindow):
             self.table.item(index, 4).setText(cover_status)
         if rating_status:
             self.table.item(index, 5).setText(rating_status)
-        if index == self.progress_bar.value():
-            self.table.scrollToItem(self.table.item(index, 0))
 
     def update_file_progress(self, count):
         self.progress_bar.setValue(count)
-        if count:
-            self.table.scrollToItem(self.table.item(count - 1, 0))
+
+    def show_file(self, index):
+        item = self.table.item(index, 0)
+        if item is not None:
+            self.table.scrollToItem(item, QTableWidget.PositionAtCenter)
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        if self.initial_scroll_row is not None:
+            # Attendre que le tableau visible ait calculé la taille de sa zone de défilement.
+            row = self.initial_scroll_row
+            self.initial_scroll_row = None
+            QTimer.singleShot(0, lambda: self.show_file(row))
 
     def processing_finished(self):
         self.thread.deleteLater()
