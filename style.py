@@ -1,27 +1,17 @@
 import os
 import argparse
 import requests
-import time
 import re
 from dataclasses import dataclass
 from mutagen.mp3 import MP3
 from mutagen.id3 import ID3, TCON, POPM, error
 
-# Headers pour éviter d'être bloqué par Discogs
-HEADERS = {
-    'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/91.0.4472.124 Safari/537.36'
-}
-
-class DiscogsLookupError(Exception):
-    """La réponse de Discogs ne permet pas de terminer la recherche."""
+from web_requests import DiscogsLookupError, WebRequests
 
 
-def _get_discogs_json(url, phase, *, params=None, retry_delay=None):
+def _get_discogs_json(web, url, phase, *, params=None, retry_delay=None):
     try:
-        response = requests.get(url, params=params, headers=HEADERS, timeout=10)
-        if response.status_code == 429 and retry_delay is not None:
-            time.sleep(retry_delay)
-            response = requests.get(url, params=params, headers=HEADERS, timeout=10)
+        response = web.discogs_get(url, params=params, retry_delay=retry_delay)
     except requests.Timeout as exc:
         raise DiscogsLookupError(f"{phase} : délai d’attente dépassé") from exc
     except requests.RequestException as exc:
@@ -39,10 +29,11 @@ def _get_discogs_json(url, phase, *, params=None, retry_delay=None):
     return data
 
 
-def get_discogs_genre_and_style(artist, title, delay=2.0):
+def get_discogs_genre_and_style(artist, title, delay=2.0, *, web=None):
     """Retourne le premier genre et le premier style d'une édition vérifiée."""
+    web = web or WebRequests(delay)
     data = _get_discogs_json(
-        "https://api.discogs.com/database/search", "Recherche Discogs",
+        web, "https://api.discogs.com/database/search", "Recherche Discogs",
         params={"q": f"{artist} - {title}", "type": "release"}, retry_delay=delay * 2,
     )
     results = data.get("results")
@@ -57,8 +48,7 @@ def get_discogs_genre_and_style(artist, title, delay=2.0):
         if not isinstance(resource_url, str) or not resource_url.strip():
             raise DiscogsLookupError("Recherche Discogs : lien vers une fiche manquant")
 
-        time.sleep(0.5)
-        detail_data = _get_discogs_json(resource_url, "Fiche Discogs")
+        detail_data = _get_discogs_json(web, resource_url, "Fiche Discogs", retry_delay=delay * 2)
         tracklist = detail_data.get("tracklist")
         if not isinstance(tracklist, list) or any(
             not isinstance(track, dict) or not isinstance(track.get("title"), str)
@@ -275,7 +265,7 @@ class DiscogsTagOutcome:
 class DiscogsTagBatch:
     """Vérifie trois absences avant d'écrire des genres *** ou d'effacer des styles."""
 
-    def __init__(self, files, delay, force, process_genre=True, process_style=True, log=print):
+    def __init__(self, files, delay, force, process_genre=True, process_style=True, log=print, *, web=None):
         self.files = files
         self.delay = delay
         self.force = force
@@ -285,7 +275,7 @@ class DiscogsTagBatch:
         self.pending = []
         self.references = {}
         self.blocked = ""
-        self.next_lookup_time = 0
+        self.web = web or WebRequests(delay)
 
     def pause_state(self):
         return {
@@ -320,11 +310,7 @@ class DiscogsTagBatch:
     def _lookup(self, artist, title):
         if self.blocked:
             raise DiscogsLookupError(self.blocked)
-        time.sleep(max(0, self.next_lookup_time - time.monotonic()))
-        try:
-            return get_discogs_genre_and_style(artist, title, self.delay)
-        finally:
-            self.next_lookup_time = time.monotonic() + self.delay
+        return get_discogs_genre_and_style(artist, title, self.delay, web=self.web)
 
     def process(self, index):
         file_path, artist, title = self.files[index]
@@ -350,7 +336,10 @@ class DiscogsTagBatch:
             try:
                 self._check_references()
             except DiscogsLookupError as exc:
-                self.blocked = str(exc)
+                reason = str(exc)
+                if reason == self.web.discogs_error:
+                    return self.finish(error=reason)
+                self.blocked = reason
                 self.log(f"Contrôle Discogs interrompu. {self.blocked}. Recherche des genres et styles suspendue.")
             return self.finish(error=self.blocked)
 

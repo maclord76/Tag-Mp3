@@ -1,19 +1,19 @@
 import os
 import sys
-import time
 from pathlib import Path
 
 from PySide6.QtCore import QLockFile, QStandardPaths, Qt, QThread, Signal
 from PySide6.QtGui import QDragEnterEvent, QDropEvent
 from PySide6.QtWidgets import (
     QApplication, QFileDialog, QGridLayout, QGroupBox, QHBoxLayout, QHeaderView,
-    QLabel, QMainWindow, QMessageBox, QProgressBar, QPushButton, QCheckBox,
+    QLabel, QMainWindow, QMessageBox, QProgressBar, QPushButton, QCheckBox, QInputDialog, QLineEdit,
     QSlider, QTableWidget, QTableWidgetItem, QTextEdit, QVBoxLayout, QWidget,
 )
 
 from batch_session import BatchOptions, BatchSession
 from resize_covers import process_file_cover
 from style import DiscogsTagBatch, parse_filename, process_file_rating
+from web_requests import WebRequests
 
 
 def resource_path(relative_path):
@@ -26,9 +26,10 @@ class TaggerThread(QThread):
     file_finished = Signal(int)
     log = Signal(str)
 
-    def __init__(self, session):
+    def __init__(self, session, discogs_token=None):
         super().__init__()
         self.session = session
+        self.discogs_token = discogs_token
 
     def update_status(self, index, genre="", cover="", rating=""):
         for column, status in enumerate((genre, cover, rating)):
@@ -41,13 +42,22 @@ class TaggerThread(QThread):
         files = session.files
         options = session.options
         saved_count, genre_count, cover_count, rating_count, not_found_count, discogs_interrupted_count = session.totals
+        web = WebRequests(options.timeout, discogs_token=self.discogs_token, resumed=session.next_index > 0)
+        auth_reported = False
         discogs = None
         if options.process_genres or options.process_styles:
             discogs = DiscogsTagBatch(
                 files, options.timeout, options.force_tags, options.process_genres, options.process_styles, self.log.emit,
+                web=web,
             )
             if session.discogs:
                 discogs.restore_state(session.discogs)
+
+        def report_discogs_auth():
+            nonlocal auth_reported
+            if web.discogs_error and not auth_reported:
+                self.log.emit(web.discogs_error)
+                auth_reported = True
 
         def report_discogs(outcomes):
             nonlocal saved_count, genre_count, not_found_count, discogs_interrupted_count
@@ -56,9 +66,13 @@ class TaggerThread(QThread):
                 genre_count += int(outcome.updated)
                 if outcome.error:
                     discogs_interrupted_count += 1
-                    status = "⚠ Discogs à réessayer"
-                    name = os.path.basename(files[outcome.index][0])
-                    self.log.emit(f"  → {name} : {outcome.error}. Genre et style conservés.")
+                    if outcome.error == web.discogs_error:
+                        status = "⚠ Authentification Discogs"
+                        report_discogs_auth()
+                    else:
+                        status = "⚠ Discogs à réessayer"
+                        name = os.path.basename(files[outcome.index][0])
+                        self.log.emit(f"  → {name} : {outcome.error}. Genre et style conservés.")
                 elif outcome.missing:
                     not_found_count += 1
                     status = "⚠ Introuvable"
@@ -112,9 +126,10 @@ class TaggerThread(QThread):
             if options.process_covers:
                 self.update_status(index, cover="⌛ Recherche…")
                 try:
-                    result, saved, searched = process_file_cover(
-                        file_path, artist, title, options.timeout, options.replace_covers
+                    result, saved, _ = process_file_cover(
+                        file_path, artist, title, options.timeout, options.replace_covers, web=web,
                     )
+                    report_discogs_auth()
                     saved_count += int(saved)
                     cover_count += int(result == "added")
                     if result == "added":
@@ -127,8 +142,6 @@ class TaggerThread(QThread):
                     else:
                         status = "✕ Erreur"
                     self.update_status(index, cover=status)
-                    if searched:
-                        time.sleep(options.timeout)
                 except Exception as exc:
                     self.update_status(index, cover="✕ Erreur")
                     self.log.emit(f"  → Erreur pochette : {exc}")
@@ -196,6 +209,7 @@ class MainWindow(QMainWindow):
         self.setMinimumSize(1080, 740)
         self.resize(1200, 800)
         self.session_path = session_path
+        self.discogs_token = os.environ.get("DISCOGS_TOKEN", "").strip()
         self.session = None
         self.thread = None
         self.requested_action = None
@@ -245,7 +259,7 @@ class MainWindow(QMainWindow):
         options_layout.addWidget(self.replace_cover_check, 1, 1)
         options_layout.addWidget(self.force_tags_check, 2, 0)
         options_layout.addWidget(self.rating_check, 2, 1)
-        options_layout.addWidget(QLabel("Délai entre les recherches :"), 0, 2)
+        options_layout.addWidget(QLabel("Délai par site :"), 0, 2)
         self.timeout_slider = QSlider(Qt.Horizontal)
         self.timeout_slider.setRange(1, 30)
         self.timeout_slider.setValue(2)
@@ -260,8 +274,11 @@ class MainWindow(QMainWindow):
         self.add_files_btn.clicked.connect(self.choose_files)
         self.add_folder_btn = QPushButton("AJOUTER UN DOSSIER")
         self.add_folder_btn.clicked.connect(self.choose_folder)
+        self.discogs_token_btn = QPushButton("JETON DISCOGS…")
+        self.discogs_token_btn.clicked.connect(self.configure_discogs_token)
         sources.addWidget(self.add_files_btn)
         sources.addWidget(self.add_folder_btn)
+        sources.addWidget(self.discogs_token_btn)
         sources.addStretch()
         self.file_count_label = QLabel("Aucun fichier sélectionné")
         self.file_count_label.setObjectName("countLabel")
@@ -375,6 +392,14 @@ class MainWindow(QMainWindow):
             for row, path in enumerate(self.files_to_process)
         ]
 
+    def configure_discogs_token(self):
+        token, accepted = QInputDialog.getText(
+            self, "Jeton Discogs", "Jeton personnel Discogs pour cette ouverture de Tagger",
+            QLineEdit.Password, self.discogs_token,
+        )
+        if accepted:
+            self.discogs_token = token.strip()
+
     def start_processing(self):
         if self.session is not None:
             return
@@ -405,7 +430,7 @@ class MainWindow(QMainWindow):
         self.run_session()
 
     def run_session(self):
-        self.thread = TaggerThread(self.session)
+        self.thread = TaggerThread(self.session, self.discogs_token)
         self.thread.progress.connect(self.update_row_status)
         self.thread.file_finished.connect(self.update_file_progress)
         self.thread.log.connect(self.log_console.append)
@@ -442,6 +467,7 @@ class MainWindow(QMainWindow):
         can_resume = not editable and self.session.next_index < len(self.session.files)
         for widget in (self.start_btn, self.clear_btn, self.add_files_btn, self.add_folder_btn, self.options_group):
             widget.setEnabled(editable)
+        self.discogs_token_btn.setEnabled(not running)
         self.drop_area.setAcceptDrops(editable)
         self.table.setEditTriggers(self.table_edit_triggers if editable else QTableWidget.NoEditTriggers)
         pause_label = "METTRE EN PAUSE" if running or editable else "REPRENDRE"

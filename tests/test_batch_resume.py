@@ -38,7 +38,7 @@ class BatchResumeTest(unittest.TestCase):
             release_candidate = threading.Event()
             lookups = []
 
-            def lookup(artist, title, _delay):
+            def lookup(artist, title, _delay, *, web):
                 lookups.append((artist, title))
                 if title == "Référence":
                     return "Rock", "Indie Rock"
