@@ -201,7 +201,33 @@ class BatchResumeTest(unittest.TestCase):
             self.assertFalse(state.exists())
             self.assertEqual(str(ID3(files[0][0])["TCON"]), "Pop")
             self.assertEqual([str(ID3(path)["TCON"]) for path, _, _ in files[1:]], ["Pop (Punk)"] * 2)
+            self.assertIn("Reprise Discogs 1/1", window.log_console.toPlainText())
             self.assertNotIn("Discogs à réessayer", window.log_console.toPlainText())
+            window.close()
+
+    def test_entering_a_token_checks_it_without_resuming_the_batch(self):
+        with tempfile.TemporaryDirectory() as directory:
+            state = Path(directory) / "session.json"
+            path = Path(directory) / "Artiste - Piste.mp3"
+            ID3().save(path)
+            session = BatchSession.create(
+                [(str(path), "Artiste", "Piste")],
+                BatchOptions(1, False, True, True, False, False, False),
+            )
+            session.save(state)
+            window = MainWindow(state)
+            result = Mock(status_code=200)
+            result.json.return_value = {"results": []}
+            with patch("gui.QInputDialog.getText", return_value=(" jeton-de-test ", True)), \
+                    patch("web_requests.requests.get", return_value=result) as get:
+                window.discogs_token_btn.click()
+                self.wait_until(lambda: window.token_check is None)
+            get.assert_called_once()
+            self.assertIn("Jeton Discogs validé", window.log_console.toPlainText())
+            self.assertTrue(window.pause_btn.isEnabled())
+            self.assertEqual(window.session.next_index, 0)
+            self.assertNotIn("TCON", ID3(path))
+            self.assertNotIn("jeton-de-test", state.read_text(encoding="utf-8"))
             window.close()
 
 

@@ -7,7 +7,7 @@ from mutagen.mp3 import MP3
 from mutagen.id3 import ID3, APIC, error
 from PIL import Image
 import io
-from web_requests import DiscogsLookupError, WebRequests
+from web_requests import DISCOGS_SEARCH_URL, DiscogsLookupError, WebRequests
 
 # Headers pour éviter d'être bloqué par iTunes (403/429)
 HEADERS = {
@@ -67,11 +67,10 @@ def get_discogs_cover(artist, title, delay=5, *, web=None):
     """Recherche une pochette sur Discogs si iTunes échoue."""
     web = web or WebRequests(delay)
     # Étape 1 : Recherche pour obtenir le resource_url.
-    search_url = "https://api.discogs.com/database/search"
     params = {"q": f"{artist} - {title}", "type": "release"}
     
     try:
-        response = web.discogs_get(search_url, params=params, retry_delay=delay * 2)
+        response = web.discogs_get(DISCOGS_SEARCH_URL, params=params, retry_delay=delay * 2)
             
         response.raise_for_status()
         data = response.json()

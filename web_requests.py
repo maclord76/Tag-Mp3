@@ -5,6 +5,9 @@ from urllib.parse import urlsplit
 import requests
 
 
+DISCOGS_SEARCH_URL = "https://api.discogs.com/database/search"
+
+
 class DiscogsLookupError(Exception):
     """La réponse de Discogs ne permet pas de terminer la recherche."""
 
@@ -56,6 +59,30 @@ class WebRequests:
             time.sleep(wait)
             response = self.get(url, params=params, headers=headers, timeout=10, allow_redirects=False)
         if response.status_code == 401:
-            self.discogs_error = "Discogs a refusé le jeton (HTTP 401). Vérifiez « Jeton Discogs » (ou DISCOGS_TOKEN)."
+            action = "Recherche Discogs" if url == DISCOGS_SEARCH_URL else "Fiche Discogs"
+            self.discogs_error = (
+                f"{action} : Discogs a refusé le jeton (HTTP 401). "
+                "Vérifiez le jeton personnel dans « Jeton Discogs » (ou DISCOGS_TOKEN)."
+            )
             raise DiscogsAuthenticationError(self.discogs_error)
         return response
+
+
+def verify_discogs_token(token):
+    web = WebRequests(0, discogs_token=token)
+    try:
+        response = web.discogs_get(
+            DISCOGS_SEARCH_URL, params={"q": "Daft Punk - One More Time", "type": "release"},
+        )
+    except requests.Timeout as exc:
+        raise DiscogsLookupError("Discogs n’a pas répondu dans le délai prévu.") from exc
+    except requests.RequestException as exc:
+        raise DiscogsLookupError("Impossible de joindre Discogs.") from exc
+    if response.status_code != 200:
+        raise DiscogsLookupError(f"Vérification du jeton Discogs : HTTP {response.status_code}.")
+    try:
+        data = response.json()
+    except ValueError as exc:
+        raise DiscogsLookupError("Discogs a renvoyé une réponse illisible.") from exc
+    if not isinstance(data, dict) or not isinstance(data.get("results"), list):
+        raise DiscogsLookupError("Discogs a renvoyé une réponse de recherche inattendue.")

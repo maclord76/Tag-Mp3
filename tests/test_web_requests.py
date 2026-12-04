@@ -3,7 +3,7 @@ from unittest.mock import Mock, patch
 
 from resize_covers import get_discogs_cover
 from style import get_discogs_genre_and_style
-from web_requests import DiscogsLookupError, WebRequests
+from web_requests import DiscogsAuthenticationError, DiscogsLookupError, WebRequests, verify_discogs_token
 
 
 class Clock:
@@ -24,6 +24,21 @@ def response(code, data=None, *, headers=None, content=b""):
 
 
 class WebRequestsTest(unittest.TestCase):
+    def test_token_check_verifies_the_search_endpoint_without_logging_the_token(self):
+        test_token = "jeton-de-test"
+        with patch("web_requests.requests.get", side_effect=[
+            response(200, {"results": []}),
+            response(401, {"message": f"Jeton refusé : {test_token}"}),
+        ]) as get:
+            verify_discogs_token(test_token)
+            with self.assertRaisesRegex(DiscogsAuthenticationError, "Recherche Discogs") as caught:
+                verify_discogs_token(test_token)
+        self.assertNotIn(test_token, str(caught.exception))
+        for call in get.call_args_list:
+            self.assertEqual(call.args[0], "https://api.discogs.com/database/search")
+            self.assertEqual(call.kwargs["headers"]["Authorization"], f"Discogs token={test_token}")
+            self.assertNotIn(test_token, str(call.kwargs["params"]))
+
     def test_genre_and_cover_share_the_discogs_request_delay(self):
         clock = Clock()
         calls = []

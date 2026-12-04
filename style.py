@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from mutagen.mp3 import MP3
 from mutagen.id3 import ID3, TCON, POPM, error
 
-from web_requests import DiscogsAuthenticationError, DiscogsLookupError, WebRequests
+from web_requests import DISCOGS_SEARCH_URL, DiscogsAuthenticationError, DiscogsLookupError, WebRequests
 
 
 def _get_discogs_json(web, url, phase, *, params=None, retry_delay=None):
@@ -33,7 +33,7 @@ def get_discogs_genre_and_style(artist, title, delay=2.0, *, web=None):
     """Retourne le premier genre et le premier style d'une édition vérifiée."""
     web = web or WebRequests(delay)
     data = _get_discogs_json(
-        web, "https://api.discogs.com/database/search", "Recherche Discogs",
+        web, DISCOGS_SEARCH_URL, "Recherche Discogs",
         params={"q": f"{artist} - {title}", "type": "release"}, retry_delay=delay * 2,
     )
     results = data.get("results")

@@ -13,10 +13,25 @@ from PySide6.QtWidgets import (
 from batch_session import BatchOptions, BatchSession
 from resize_covers import process_file_cover
 from style import DiscogsTagBatch, parse_filename, process_file_rating
-from web_requests import DiscogsAuthenticationError, WebRequests
+from web_requests import DiscogsAuthenticationError, DiscogsLookupError, WebRequests, verify_discogs_token
 
 
 DISCOGS_AUTH_STATUS = "⚠ Authentification Discogs"
+
+
+class DiscogsTokenCheck(QThread):
+    def __init__(self, token):
+        super().__init__()
+        self.token = token
+        self.message = ""
+
+    def run(self):
+        try:
+            verify_discogs_token(self.token)
+        except DiscogsLookupError as exc:
+            self.message = str(exc)
+        else:
+            self.message = "Jeton Discogs validé par une recherche de test."
 
 
 def resource_path(relative_path):
@@ -107,11 +122,15 @@ class TaggerThread(QThread):
             self.file_finished.emit(session.next_index)
 
         if discogs:
-            for index in range(session.next_index):
+            retries = [
+                index for index in range(session.next_index)
+                if session.statuses[index][0] == DISCOGS_AUTH_STATUS
+            ]
+            for position, index in enumerate(retries, start=1):
                 if self.isInterruptionRequested():
                     break
-                if session.statuses[index][0] != DISCOGS_AUTH_STATUS:
-                    continue
+                name = os.path.basename(files[index][0])
+                self.log.emit(f"Reprise Discogs {position}/{len(retries)} : {name}")
                 process_discogs(index)
                 if auth_required:
                     break
@@ -231,6 +250,7 @@ class MainWindow(QMainWindow):
         self.resize(1200, 800)
         self.session_path = session_path
         self.discogs_token = os.environ.get("DISCOGS_TOKEN", "").strip()
+        self.token_check = None
         self.session = None
         self.thread = None
         self.requested_action = None
@@ -420,6 +440,22 @@ class MainWindow(QMainWindow):
         )
         if accepted:
             self.discogs_token = token.strip()
+            if self.discogs_token:
+                self.token_check = DiscogsTokenCheck(self.discogs_token)
+                self.token_check.finished.connect(self.discogs_token_checked)
+                self.log_console.append("Vérification du jeton par une recherche Discogs…")
+                self.refresh_controls()
+                self.token_check.start()
+
+    def discogs_token_checked(self):
+        check = self.token_check
+        self.token_check = None
+        self.log_console.append(check.message)
+        check.deleteLater()
+        self.refresh_controls()
+        if self.close_after_processing:
+            self.close_after_processing = False
+            self.close()
 
     def start_processing(self):
         if self.session is not None:
@@ -484,18 +520,20 @@ class MainWindow(QMainWindow):
     def refresh_controls(self):
         editable = self.session is None
         running = self.thread is not None
+        checking_token = self.token_check is not None
         waiting = self.requested_action is not None
         can_resume = not editable and self.session.next_index < len(self.session.files)
         for widget in (self.start_btn, self.clear_btn, self.add_files_btn, self.add_folder_btn, self.options_group):
             widget.setEnabled(editable)
-        self.discogs_token_btn.setEnabled(not running)
+        self.start_btn.setEnabled(editable and not checking_token)
+        self.discogs_token_btn.setEnabled(not running and not checking_token)
         self.drop_area.setAcceptDrops(editable)
         self.table.setEditTriggers(self.table_edit_triggers if editable else QTableWidget.NoEditTriggers)
         pause_label = "METTRE EN PAUSE" if running or editable else "REPRENDRE"
         if self.requested_action == "pause":
             pause_label = "MISE EN PAUSE…"
         self.pause_btn.setText(pause_label)
-        self.pause_btn.setEnabled(not waiting and (running or can_resume))
+        self.pause_btn.setEnabled(not checking_token and not waiting and (running or can_resume))
         self.stop_btn.setEnabled(not editable and not waiting)
 
     def restore_session(self):
@@ -590,7 +628,10 @@ class MainWindow(QMainWindow):
         return True
 
     def closeEvent(self, event):
-        if self.thread is not None:
+        if self.token_check is not None:
+            event.ignore()
+            self.close_after_processing = True
+        elif self.thread is not None:
             event.ignore()
             self.close_after_processing = True
             self.request_interruption("pause")
