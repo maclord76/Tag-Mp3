@@ -567,6 +567,10 @@ if __name__ == "__main__":
     if not session_lock.tryLock(0):
         QMessageBox.information(None, "Tagger", "Tagger est déjà ouvert ou le dossier des sessions est inaccessible.")
         sys.exit(1)
-    window = MainWindow(session_dir / "session.json")
-    window.show()
-    sys.exit(app.exec())
+    try:
+        window = MainWindow(session_dir / "session.json")
+        window.show()
+        exit_code = app.exec()
+    finally:
+        session_lock.unlock()
+    sys.exit(exit_code)
