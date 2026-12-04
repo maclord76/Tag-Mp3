@@ -62,7 +62,7 @@ class TaggerThread(QThread):
                 elif outcome.missing:
                     not_found_count += 1
                     status = "⚠ Introuvable"
-                elif outcome.updated:
+                elif outcome.saved:
                     status = "✓ Mis à jour"
                 elif outcome.searched:
                     status = "✓ Recherche terminée"
@@ -230,13 +230,14 @@ class MainWindow(QMainWindow):
         options_layout = QGridLayout(self.options_group)
         self.genre_check = QCheckBox("Renseigner le genre via Discogs")
         self.genre_check.setChecked(True)
-        self.style_check = QCheckBox("Renseigner le style dans « Grouper » via Discogs")
+        self.style_check = QCheckBox("Ajouter le style au genre (ex. Pop (Punk))")
+        self.style_check.setToolTip("Le champ Grouper est vidé lors du traitement Discogs.")
         self.style_check.setChecked(True)
         self.cover_check = QCheckBox("Rechercher les pochettes (Apple Music, Discogs, puis MusicBrainz)")
         self.cover_check.setChecked(True)
         self.rating_check = QCheckBox("Mettre à jour la notation selon {n} dans le nom du fichier")
         self.rating_check.setChecked(True)
-        self.force_tags_check = QCheckBox("Actualiser les champs Discogs cochés, même déjà renseignés")
+        self.force_tags_check = QCheckBox("Actualiser le genre et/ou le style déjà renseignés")
         self.replace_cover_check = QCheckBox("Remplacer une pochette déjà intégrée")
         options_layout.addWidget(self.genre_check, 0, 0)
         options_layout.addWidget(self.cover_check, 0, 1)

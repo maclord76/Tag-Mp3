@@ -45,7 +45,7 @@ class BatchResumeTest(unittest.TestCase):
                 if title.startswith("Piste 1 "):
                     first_candidate_started.set()
                     release_candidate.wait(5)
-                return None, None
+                return None, "Un style sans genre"
 
             window = MainWindow(session_path)
             window.add_files([str(path) for path in files])
@@ -89,10 +89,11 @@ class BatchResumeTest(unittest.TestCase):
                 self.assertEqual([title for _, title in lookups], [
                     "Référence", "Piste 1 {1}", "Piste 2 {1}", "Piste 3 {1}", "Référence",
                 ])
+                self.assertEqual(str(ID3(files[0])["TCON"]), "Rock (Indie Rock)")
                 for path in files[1:]:
                     tags = ID3(path)
                     self.assertEqual(str(tags["TCON"]), "***")
-                    self.assertEqual(str(tags["TIT1"]), "***")
+                    self.assertNotIn("TIT1", tags)
                     self.assertTrue(tags.getall("POPM"))
                 self.assertIn("4 notation(s)", restored.log_console.toPlainText())
                 restored.close()

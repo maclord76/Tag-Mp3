@@ -5,7 +5,7 @@ import time
 import re
 from dataclasses import dataclass
 from mutagen.mp3 import MP3
-from mutagen.id3 import ID3, TCON, TCOM, TIT1, POPM, error
+from mutagen.id3 import ID3, TCON, POPM, error
 
 # Headers pour éviter d'être bloqué par Discogs
 HEADERS = {
@@ -146,7 +146,7 @@ def process_file_rating(file_path):
 def _read_tag_audio(file_path):
     try:
         return ID3(file_path)
-    except error:
+    except (error, OSError):
         try:
             audio_mp3 = MP3(file_path)
             audio_mp3.add_tags()
@@ -156,8 +156,29 @@ def _read_tag_audio(file_path):
             return None
 
 
-def _genre_and_style(audio):
-    return tuple(str(audio.get(frame, "")).strip() for frame in ("TCON", "TIT1"))
+def _known(value):
+    return bool(value) and value != "***"
+
+
+def _genre_and_style(audio, *, include_grouper=False):
+    genre = str(audio.get("TCON", "")).strip()
+    style = ""
+    # Le dernier groupe de parenthèses peut lui-même contenir des parenthèses.
+    if genre.endswith(")"):
+        depth = 1
+        for index in range(len(genre) - 2, 0, -1):
+            char = genre[index]
+            if char == ")":
+                depth += 1
+            elif char == "(":
+                depth -= 1
+                if depth == 0:
+                    if genre[index - 1] == " ":
+                        genre, style = genre[:index].rstrip(), genre[index + 1:-1].strip()
+                    break
+    if include_grouper and not style:
+        style = str(audio.get("TIT1", "")).strip()
+    return genre, style
 
 
 @dataclass
@@ -173,67 +194,49 @@ class _TagLookup:
 
 
 def _lookup_tags(audio, artist, title, lookup, force, process_genre, process_style):
-    existing_genre, existing_group = _genre_and_style(audio)
+    existing_genre, existing_style = _genre_and_style(audio, include_grouper=process_style)
     update_genre = process_genre and (force or not existing_genre)
-    update_group = process_style and (force or not existing_group)
-    values = (None, None)
-    if update_genre or update_group:
+    update_style = process_style and (update_genre or _known(existing_genre)) and (force or not existing_style)
+    new_genre = new_style = None
+    if update_genre or update_style:
         print(f"Recherche Discogs pour : {artist} - {title}...")
-        values = lookup(artist, title)
+        new_genre, new_style = (value.strip() if value else None for value in lookup(artist, title))
+    target_genre = new_genre if update_genre else existing_genre
+    update_style = update_style and _known(target_genre)
+    values = new_genre, new_style if update_style else None
     marker_fields = frozenset(
         field for field, (enabled, existing, value) in enumerate(zip(
-            (update_genre, update_group), (existing_genre, existing_group), values,
-        )) if enabled and existing != "***" and not value
+            (update_genre, update_style), (existing_genre, existing_style), values,
+        )) if enabled and existing != "***" and not _known(value)
     )
-    return _TagLookup(update_genre, update_group, values, marker_fields)
+    return _TagLookup(update_genre, update_style, values, marker_fields)
 
 
-def _save_tag_lookup(file_path, audio, lookup, *, process_genre, force):
-    modified = search_failed = genre_updated = False
-    existing_genre, existing_group = _genre_and_style(audio)
+def _save_tag_lookup(file_path, audio, lookup, *, process_genre, process_style, force):
+    modified = False
+    existing_genre, existing_style = _genre_and_style(audio, include_grouper=process_style)
     update_genre = lookup.update_genre and (force or not existing_genre)
-    update_group = lookup.update_style and (force or not existing_group)
     new_genre, new_style = lookup.values
+    genre = (new_genre or "***") if update_genre else existing_genre
+    update_style = lookup.update_style and _known(genre) and (force or not existing_style)
+    style = (new_style or "***") if update_style else existing_style
+    search_failed = (update_genre and not _known(new_genre)) or (update_style and not _known(new_style))
+    genre_updated = update_genre and _known(genre) and genre.casefold() != existing_genre.casefold()
 
     if process_genre and 'TCOM' in audio:
         print(f"Suppression du compositeur pour : {os.path.basename(file_path)}")
         audio.delall('TCOM')
         modified = True
 
-    if update_group:
-        if not new_style:
-            search_failed = True
-            print("Style non trouvé sur Discogs.")
-
-        target_group = new_style or "***"
-        if existing_group != target_group:
-            audio.add(TIT1(encoding=3, text=[target_group]))
-            print(f"Style '{target_group}' enregistré dans Grouper.")
+    if process_genre or process_style:
+        formatted_genre = f"{genre} ({style})" if _known(genre) and style else genre
+        if formatted_genre and formatted_genre.casefold() != str(audio.get("TCON", "")).strip().casefold():
+            audio.add(TCON(encoding=3, text=[formatted_genre]))
+            print(f"Genre enregistré : {formatted_genre}")
             modified = True
-
-    if update_genre:
-        if new_genre:
-            if existing_genre.lower() != new_genre.lower():
-                # Champ vide ou différent, on met à jour
-                audio.add(TCON(encoding=3, text=[new_genre]))
-                if not existing_genre or existing_genre == "***":
-                    print(f"Genre '{new_genre}' ajouté.")
-                else:
-                    print(f"Genre mis à jour : {existing_genre} -> {new_genre}")
-
-                modified = True
-                genre_updated = True
-        else:
-            # "Lorsque tu ne trouve pas de genre il faut mettre à jour en ajoutant '***'."
-            if existing_genre != "***":
-                audio.add(TCON(encoding=3, text=["***"]))
-                print("Genre non trouvé sur Discogs. Ajout de '***'.")
-                modified = True
-            else:
-                print("Genre non trouvé sur Discogs.")
-            search_failed = True
-
-
+        if "TIT1" in audio:
+            audio.delall("TIT1")
+            modified = True
 
     if modified:
         try:
@@ -256,7 +259,7 @@ def process_file_tags(file_path, artist, title, delay, force=False, *, process_g
         lambda artist, title: get_discogs_genre_and_style(artist, title, delay),
         force, process_genre, process_style,
     )
-    return _save_tag_lookup(file_path, audio, lookup, process_genre=process_genre, force=force)
+    return _save_tag_lookup(file_path, audio, lookup, process_genre=process_genre, process_style=process_style, force=force)
 
 
 @dataclass
@@ -295,16 +298,28 @@ class DiscogsTagBatch:
         }
 
     def restore_state(self, state):
-        self.pending = [
-            (index, _TagLookup(update_genre, update_style, tuple(values), frozenset(fields)))
-            for index, update_genre, update_style, values, fields in state["pending"]
-        ]
+        self.pending = []
+        for index, update_genre, update_style, values, fields in state["pending"]:
+            marker_fields = frozenset(fields)
+            if 1 in marker_fields:
+                # Les anciennes sessions pouvaient prévoir un marqueur de style sans genre.
+                if update_genre:
+                    genre = values[0]
+                else:
+                    audio = _read_tag_audio(self.files[index][0])
+                    genre = _genre_and_style(audio)[0] if audio is not None else ""
+                if not _known(genre):
+                    update_style = False
+                    marker_fields -= {1}
+            self.pending.append((index, _TagLookup(update_genre, update_style, tuple(values), marker_fields)))
         self.references = {
             field: (artist, title, value) for field, artist, title, value in state["references"]
         }
         self.blocked = state["blocked"]
 
     def _lookup(self, artist, title):
+        if self.blocked:
+            raise DiscogsLookupError(self.blocked)
         time.sleep(max(0, self.next_lookup_time - time.monotonic()))
         try:
             return get_discogs_genre_and_style(artist, title, self.delay)
@@ -313,8 +328,6 @@ class DiscogsTagBatch:
 
     def process(self, index):
         file_path, artist, title = self.files[index]
-        if self.blocked:
-            return [DiscogsTagOutcome(index, error=self.blocked)]
         audio = _read_tag_audio(file_path)
         if audio is None:
             return [DiscogsTagOutcome(index)]
@@ -332,7 +345,7 @@ class DiscogsTagBatch:
 
         if lookup.marker_fields:
             self.pending.append((index, lookup))
-            if len(self.pending) < 3:
+            if sum(bool(candidate.marker_fields) for _, candidate in self.pending) < 3:
                 return []
             try:
                 self._check_references()
@@ -355,8 +368,10 @@ class DiscogsTagBatch:
             if index in pending_indexes or not (artist and title):
                 continue
             try:
-                values = _genre_and_style(ID3(file_path))
+                values = _genre_and_style(ID3(file_path), include_grouper=True)
             except (error, OSError):
+                continue
+            if not _known(values[0]):
                 continue
             for field in sorted(missing):
                 if values[field] and values[field] != "***":
@@ -381,7 +396,7 @@ class DiscogsTagBatch:
     def _save(self, index, audio, lookup):
         file_path = self.files[index][0]
         return DiscogsTagOutcome(index, *_save_tag_lookup(
-            file_path, audio, lookup, process_genre=self.process_genre, force=self.force,
+            file_path, audio, lookup, process_genre=self.process_genre, process_style=self.process_style, force=self.force,
         ))
 
     def finish(self, *, error=""):
@@ -400,7 +415,7 @@ class DiscogsTagBatch:
         return outcomes
 
 def main():
-    parser = argparse.ArgumentParser(description="Récupère le genre des fichiers MP3 sur Discogs avec écrasement automatique.")
+    parser = argparse.ArgumentParser(description="Renseigne le genre des MP3 au format « Genre (Style) » et vide Grouper.")
     parser.add_argument("directory", help="Chemin du dossier contenant les fichiers MP3")
     parser.add_argument("-t", "--timeout", type=float, default=2.0, help="Temporisation en secondes entre chaque récupération (défaut: 2.0)")
     parser.add_argument("-s", "--start", help="Nom du fichier MP3 par lequel commencer le traitement (utile pour reprendre après un arrêt)")
